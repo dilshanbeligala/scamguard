@@ -1,0 +1,1 @@
+{"manifest_version":3,"name":"ScamGuard · Link check","description":"Inspect the selected tab URL or pasted message locally. No background browsing or data uploads.","version":"1.0.0","permissions":["activeTab"],"action":{"default_popup":"popup.html","default_title":"ScamGuard"}}

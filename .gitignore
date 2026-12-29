@@ -1,0 +1,8 @@
+node_modules/
+dist/
+public/ocr/
+public/scamguard-extension.zip
+.env*
+.vercel/
+*.log
+.build-extension/
