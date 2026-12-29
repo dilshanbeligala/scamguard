@@ -1,6 +1,6 @@
 # ScamGuard
 
-Privacy-first scam awareness and phishing triage, designed for Sri Lankan and international users.
+Privacy-first scam awareness and phishing triage, designed for Sri Lankan and international users. The Cyber Intelligence interface uses a charcoal-and-lime investigation workspace with a light-mode alternative.
 
 ## Features
 - Suspicious message and URL analysis with explainable risk indicators.
