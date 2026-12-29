@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {ShieldCheck,ScanLine,Link2,QrCode,Image as ImageIcon,MessageSquare,History,BookOpen,Globe,Sun,Moon,Menu,X,ArrowUpRight,Info,CircleAlert,CheckCircle2,Upload,Trash2,Download,FileText,LockKeyhole,Shield,Sparkles,ArrowRight,Users,Globe as Chrome, Radar, Fingerprint, MailWarning, ScanFace, ShieldAlert, PanelsTopLeft, ScanText, RadioTower, Zap, ChevronRight, ExternalLink} from 'lucide-react';
 import {analyze,safeSummary} from './engine.mjs';
 import {classifyText} from './model.mjs';
+import {lookupReputation,candidates} from './reputation-client.mjs';
 import {common,signalInfo,sources} from './content.mjs';
 import './style.css';
 const REPO='https://github.com/dilshanbeligala/scamguard';
@@ -12,17 +13,26 @@ const modes=[['message',MailWarning],['url',Link2],['qr',QrCode],['image',ScanTe
 const nav=[['scan',Radar],['history',History],['community',Users],['learn',BookOpen],['extension',PanelsTopLeft]];
 function App(){
  const [lang,setLang]=useState(()=>get('sg-lang','en')==='si'?'si':'en'),[dark,setDark]=useState(()=>get('sg-cyber-theme',true)===true),[page,setPage]=useState('scan'),[mode,setMode]=useState('message'),[text,setText]=useState(''),[file,setFile]=useState(null),[busy,setBusy]=useState(false),[progress,setProgress]=useState(0),[error,setError]=useState(''),[result,setResult]=useState(null),[model,setModel]=useState(null),[history,setHistory]=useState(()=>{const h=get('sg-history',[]);return Array.isArray(h)?h.slice(0,100):[];}),[open,setOpen]=useState(false),[notice,setNotice]=useState('');
- const t=common[lang];const inputRef=useRef(null);const fileRef=useRef(null);const resultRef=useRef(null);
+ const [intel,setIntel]=useState(null),[intelBusy,setIntelBusy]=useState(false); const t=common[lang];const inputRef=useRef(null);const fileRef=useRef(null);const resultRef=useRef(null);
+ useEffect(()=>{setIntel(null)},[result]);
  useEffect(()=>{if(result&&window.matchMedia('(max-width: 820px)').matches)resultRef.current?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'})},[result]);
  useEffect(()=>{document.documentElement.lang=lang;set('sg-lang',lang)},[lang]);
  useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';set('sg-cyber-theme',dark)},[dark]);
  function navigate(next){if(busy)return;setPage(next);setOpen(false);window.scrollTo({top:0,behavior:'instant'});}
  function reset(next=mode){setMode(next);setText('');setFile(null);setError('');setResult(null);setModel(null);setNotice('');setProgress(0);}
- function run(value=text,kind=mode){try{const actual=kind==='url'||(kind==='qr'&&/^(?:https?:|hxxps?:|www\.|[a-z][a-z\d+.-]*:)/i.test(value.trim()))?'url':'message';const r={...analyze(value,actual),kind};setResult(r);setModel(actual==='message'?classifyText(value):null);setError('');const entry={...safeSummary(r),id:crypto.randomUUID(),at:new Date().toISOString()};const h=[entry,...history].slice(0,100);setHistory(h);setNotice(set('sg-history',h)?t.saved:t.savedErr);}catch{setError('errorEmpty');}}
+ function run(value=text,kind=mode){try{const actual=kind==='url'||(kind==='qr'&&(/^(?:https?:|hxxps?:|www\.|[a-z][a-z\d+.-]*:)/i.test(value.trim())||candidates(value,'url').hosts.length))?'url':'message';const r={...analyze(value,actual),kind};setResult(r);setModel(actual==='message'?classifyText(value):null);setError('');const entry={...safeSummary(r),id:crypto.randomUUID(),at:new Date().toISOString()};const h=[entry,...history].slice(0,100);setHistory(h);setNotice(set('sg-history',h)?t.saved:t.savedErr);}catch{setError('errorEmpty');}}
  function example(){const demo=mode==='url'?'http://example.invalid/verify-account':lang==='si'?'වහාම ගිණුම තහවුරු කරන්න. මුරපදය සහ රහස් අංකය එවන්න. ගිණුම අවහිර වේ.':'Urgent: your account is locked. Verify your account and send your OTP. A processing fee is required. https://example.invalid/verify';setText(demo);setError('');setResult(null);setModel(null);}
  function pick(f){setError('');setResult(null);setModel(null);setText('');if(!f)return;if(!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>8*1024*1024){setFile(null);setError('errorFile');return;}setFile(f);}
  async function extract(){if(!file||busy)return;setBusy(true);setError('');setProgress(0);try{const m=await import('./media.mjs');let decoded=mode==='qr'?await m.decodeQr(file):await m.recognizeImage(file,lang,(p)=>setProgress(Math.round(p*100)));setText(decoded.slice(0,16000));setResult(null);setModel(null);}catch(e){setError(['noQr','noText'].includes(e.message)?e.message:'imageError');}finally{setBusy(false);}}
  function downloadHistory(){const blob=new Blob([JSON.stringify(history,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='scamguard-summary.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
+ async function checkLive(){
+ if(!result||busy||intelBusy)return;
+ setIntelBusy(true);setBusy(true);setIntel(null);
+ try{setIntel(await lookupReputation(text,mode==='url'||(mode==='qr'&&candidates(text,'url').hosts.length)?'url':'message'));}
+ catch{setIntel({status:'error'});}finally{setIntelBusy(false);setBusy(false);}
+ }
+ const scanKind=mode==='url'||(mode==='qr'&&candidates(text,'url').hosts.length)?'url':'message';
+ const eligible=candidates(text,scanKind).hosts.length>0;
  const currentModeText=t[mode];const isMedia=mode==='qr'||mode==='image';
  return <div className="app-shell">
  <header className="site-header"><div className="header-inner">
@@ -39,16 +49,16 @@ function App(){
  </section>
  <div className="workspace">
  <div className="workspace-tools"><div className="mode-grid" role="group" aria-label="Scan mode">{modes.map(([key,Icon])=><button disabled={busy} key={key} aria-pressed={mode===key} className={'mode '+(mode===key?'selected':'')} onClick={()=>reset(key)}><span className="mode-icon"><Icon size={19} strokeWidth={1.8}/></span><span>{t[key]}</span></button>)}</div><a className="incident-link" href={sources[0].url} target="_blank" rel="noreferrer"><ShieldAlert size={16}/>{t.report}<ArrowUpRight size={13}/></a></div>
-  <section className="panel input-panel"><div className="panel-heading"><div><h2>{lang==='si'?'පරීක්ෂණ අන්තර්ගතය':'Suspicious content'}</h2></div><div className="private-note"><Fingerprint size={27}/><span>{t.local}</span></div></div>
+  <section className="panel input-panel"><div className="panel-heading"><div><h2>{lang==='si'?'පරීක්ෂණ අන්තර්ගතය':'Suspicious content'}</h2></div><div className="private-note"><Fingerprint size={27}/><span>{lang==='si'?'මුල් පණිවිඩය උඩුගත නොකරයි.':'Original content stays on your device.'}</span></div></div>
   <p className="hint">{mode==='message'?t.messageHint:mode==='url'?t.urlHint:mode==='qr'?t.qrHint:t.imageHint}</p>
  {isMedia&&<div className="upload-zone"><Upload size={27}/><strong>{file?file.name:t.drop}</strong><button className="secondary" disabled={busy} onClick={()=>fileRef.current?.click()}>{t.upload}</button><input type="file" ref={fileRef} accept="image/png,image/jpeg,image/webp" hidden onChange={e=>pick(e.target.files?.[0])}/>{file&&<button className="primary" disabled={busy} onClick={extract}>{busy?t.processing:t.extract}</button>}{busy&&<progress value={progress} max="100" aria-label={t.processing}/>}</div>}
  {(!isMedia||text)&&<><label className="field-label" htmlFor="scan-input">{isMedia?t.review:currentModeText}</label><textarea id="scan-input" ref={inputRef} disabled={busy} className={mode==='url'?'url-input':''} maxLength={16000} rows={mode==='url'?3:7} value={text} onChange={e=>{setText(e.target.value);setResult(null);setError('');setModel(null);}} placeholder={mode==='url'?t.urlPlaceholder:t.placeholder}/><div className="input-meta"><span>{text.length.toLocaleString()} / 16,000</span><button className="text-button" disabled={busy} onClick={()=>{setText('');setResult(null);setModel(null);setError('')}}>{t.clear}</button></div></>}
  {error&&<p className="error" role="alert"><CircleAlert size={17}/>{t[error]||t.imageError}</p>}
- <div className="form-actions"><button className="primary main-action" disabled={busy||!text.trim()} onClick={()=>run()}><ScanLine size={19}/>{t.analyze}<ArrowRight size={17}/></button>{!isMedia&&<button className="secondary" onClick={example}><Sparkles size={17}/>{t.sample}</button>}</div>
+ <div className="form-actions"><button className="primary main-action" disabled={busy||!text.trim()} onClick={()=>run()}><ScanLine size={19}/>{t.analyze}<ArrowRight size={17}/></button>{!isMedia&&<button className="secondary" disabled={busy} onClick={example}><Sparkles size={17}/>{t.sample}</button>}</div>
  <div className="safe-note"><Info size={16}/><span>{t.noGuarantee}</span></div></section>
  <section ref={resultRef} className={'result-panel '+(!result?'waiting':'has-result')} aria-live="polite"><div className="panel-heading"><h2>{t.result}</h2><span className="soft-icon"><ShieldAlert size={23}/></span></div>{!result?<div className="empty-result"><div className="radar-display" aria-hidden="true"><div className="radar-ring ring-one"/><div className="radar-ring ring-two"/><div className="radar-ring ring-three"/><div className="radar-cross"/><div className="radar-scan"/><div className="shield-core"><Radar size={61} strokeWidth={1.1}/></div></div><h3>{t.noResult}</h3><p>{t.noResultBody}</p></div>:<div className="report-layout"><div className="report-summary">
- <div className={'risk-box '+result.level}><div className="risk-top"><span className="risk-label">{t[result.level]}</span><span>{t.score}</span></div><div className="risk-reading"><div className="risk-dial" style={{'--score':result.score+'%'}}><div className="risk-value">{result.score}<span>/100</span></div></div><div className="risk-description"><strong>{result.flags.length} {t.signals}</strong><div className="risk-meter"><div style={{width:result.score+'%'}}/></div><small>{t.notProbability}</small></div></div></div>
- </div><div className="report-details"><h3 className="section-title">{t.indicators} <span className="count">{result.flags.length}</span></h3>{result.flags.length===0?<p className="body-muted">{t.none}</p>:<div className="signal-list">{result.flags.map(f=>{const [label,desc]=signalInfo(f.id,lang);return <div className="signal" key={f.id}><CircleAlert size={17}/><div><strong>{label}</strong><p>{desc}</p></div></div>})}</div>}
+ <div className={'risk-box '+result.level}><div className="risk-top"><span className="risk-label">{t[result.level]}</span><span>{lang==='si'?'දේශීය ඇඟවීම් දර්ශකය':'Local warning-sign index'}</span></div><div className="risk-reading"><div className="risk-dial" style={{'--score':result.score+'%'}}><div className="risk-value">{result.score}<span>/100</span></div></div><div className="risk-description"><strong>{result.flags.length} {t.signals}</strong><div className="risk-meter"><div style={{width:result.score+'%'}}/></div><small>{t.notProbability}</small></div></div></div>
+ <LiveIntel lang={lang} data={intel} busy={intelBusy} eligible={eligible} onCheck={checkLive}/></div><div className="report-details"><h3 className="section-title">{t.indicators} <span className="count">{result.flags.length}</span></h3>{result.flags.length===0?<p className="body-muted">{t.none}</p>:<div className="signal-list">{result.flags.map(f=>{const [label,desc]=signalInfo(f.id,lang);return <div className="signal" key={f.id}><CircleAlert size={17}/><div><strong>{label}</strong><p>{desc}</p></div></div>})}</div>}
  {result.hosts.length>0&&<div className="hosts"><strong>{t.hosts}</strong>{result.hosts.map(h=><code key={h}>{h}</code>)}</div>}
  {model&&<div className="model"><Sparkles size={18}/><div><strong>{t.model}: {t.categories[model]}</strong><p>{t.modelNote}</p></div></div>}
  <div className="next-steps"><h3>{t.actions}</h3>{[t.step1,t.step2,t.step3].map((s,i)=><p key={i}><span>{i+1}</span>{s}</p>)}<a className="text-button" href={sources[0].url} target="_blank" rel="noreferrer">{t.report}<ArrowUpRight size={15}/></a></div>{notice&&<p className="saved"><CheckCircle2 size={15}/>{notice}</p>}</div></div>}
@@ -63,5 +73,26 @@ function App(){
  <footer><span><Fingerprint size={19}/> {t.footer}</span><span><a href={REPO} target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={13}/></a> · ScamGuard</span></footer>
  </div></main></div>
 }
+function LiveIntel({lang,data,busy,eligible,onCheck}){
+ const si=lang==='si';
+ const words=si?{
+ title:'සජීවී තර්ජන තොරතුරු',check:'සජීවී දත්ත පරීක්ෂා කරන්න',checking:'මූලාශ්‍ර පරීක්ෂා කරමින්…',privacy:'ඔබ ඉල්ලූ විට පමණක් වසම් නාම සහ URL හැෂ් සේවාදායකයට යවයි. DNS සපයන්නන්ට වසම් නාම පමණක් යවයි. මුල් පණිවිඩය හෝ සබැඳිය යවන්නේ නැත.',noLinks:'පරීක්ෂා කළ හැකි පොදු වෙබ් සබැඳි නැත.',error:'සජීවී පරීක්ෂාව ලබා ගත නොහැක. පසුව උත්සාහ කරන්න.',blocked:'අවහිර කළ වසම',matched:'වාර්තාගත සබැඳිය',notListed:'ගැළපීමක් නැත',unknown:'තීරණය කළ නොහැක',unavailable:'ලබාගත නොහැක',warning:'තර්ජන මූලාශ්‍රයක ගැළපීමක් හමු විය. ඉදිරියට නොයන්න.',noMatch:'ගැළපීමක් නැතිවීම ආරක්ෂාවේ සහතිකයක් නොවේ.',limited:'පළමු වසම් 3 සහ URL 5 පමණි.',checked:'පරීක්ෂා කළ වේලාව',feedTime:'දත්ත ලබාගත් වේලාව',sourceTime:'මූලාශ්‍රය යාවත්කාලීන කළ වේලාව',exact:'නිශ්චිත URL ගැළපීම',sources:'මූලාශ්‍ර',partial:'සමහර මූලාශ්‍රවල ප්‍රතිඵල නොලැබුණි.'
+ }:{
+ title:'Live threat intelligence',check:'Check live reputation',checking:'Checking threat sources…',privacy:'Only when requested, domain names and SHA-256 URL hashes are sent to ScamGuard. DNS providers receive domain names only. No original message, full URL or image is uploaded.',noLinks:'No eligible public web links to check.',error:'Live lookup unavailable. Try again later.',blocked:'Provider block',matched:'Reported URL match',notListed:'No match observed',unknown:'Inconclusive',unavailable:'Unavailable',warning:'A threat source reports a match. Do not proceed.',noMatch:'No match is not a safety guarantee.',limited:'Checks limited to the first 3 domains and 5 URLs.',checked:'Checked',feedTime:'Feed retrieved',sourceTime:'Feed Last-Modified',exact:'Exact URL match',sources:'Sources',partial:'Some checks were inconclusive or unavailable.'
+ };
+ const verdict=(status)=><span className={'intel-status '+status}>{words[status]||words.unavailable}</span>;
+ const flagged=data?.domains?.some(d=>d.cloudflare==='blocked'||d.quad9==='blocked')||data?.feed?.status==='matched';
+ const partial=data?.domains?.some(d=>['unknown','unavailable'].includes(d.cloudflare)||['unknown','unavailable'].includes(d.quad9))||data?.feed?.status==='unavailable';
+ return <section className="intel-block"><div className="intel-heading"><div><Globe size={17}/><h3>{words.title}</h3></div><span className="intel-tag">DNS + URL</span></div><p>{words.privacy}</p>
+ {eligible?<button className="secondary intel-action" onClick={onCheck} disabled={busy}><Radar size={17}/>{busy?words.checking:words.check}<ArrowRight size={15}/></button>:<p className="intel-muted">{words.noLinks}</p>}
+ {data?.status==='error'&&<p role="alert" className="intel-muted">{words.error}</p>}
+ {data?.domains&&<div className="intel-details" aria-live="polite"><div className={'intel-verdict '+(flagged?'flagged':'')}><ShieldAlert size={17}/><strong>{flagged?words.warning:words.noMatch}</strong></div>
+ {partial&&<p className="intel-muted">{words.partial}</p>}
+ {data.domains.map(d=><div className="intel-domain" key={d.host}><code>{d.host}</code><div><span>Cloudflare</span>{verdict(d.cloudflare)}</div><div><span>Quad9</span>{verdict(d.quad9)}</div></div>)}
+ <div className="intel-domain"><strong>Phishing.Database</strong><div><span>{words.exact}</span>{verdict(data.feed.status)}</div>{data.feed.lastModified&&<small>{words.sourceTime}: {data.feed.lastModified}</small>}{data.feed.fetchedAt&&<small>{words.feedTime}: {new Date(data.feed.fetchedAt).toLocaleString(si?'si-LK':'en-LK')}</small>}</div>
+ <small>{words.checked}: {new Date(data.checkedAt).toLocaleString(si?'si-LK':'en-LK')}</small>{data.limited&&<small>{words.limited}</small>}</div>}
+ <div className="intel-sources"><span>{words.sources}:</span> <a href="https://developers.cloudflare.com/1.1.1.1/setup/" target="_blank" rel="noreferrer">Cloudflare</a> · <a href="https://docs.quad9.net/FAQs/" target="_blank" rel="noreferrer">Quad9</a> · <a href="https://github.com/Phishing-Database/Phishing.Database" target="_blank" rel="noreferrer">Phishing.Database</a></div></section>;
+}
+
 function PageTitle({title,body,Icon}){return <section className="page-hero"><div><h1>{title}</h1><p>{body}</p></div><span className="hero-page-icon"><Icon size={37}/></span></section>}
 createRoot(document.getElementById('root')).render(<App/>);
